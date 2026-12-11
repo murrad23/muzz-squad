@@ -1,0 +1,89 @@
+# Keeps an app repo's squad files up to date with murrad23/muzz-squad.
+# Runs every Monday and on demand (Actions tab → Sync squad → Run workflow).
+# It opens a pull request; you review and merge it.
+#
+# One-time setup in each app repo:
+#   Settings → Actions → General → "Allow GitHub Actions to create and approve pull requests"
+#   If muzz-squad is private, also add a repo secret SQUAD_SYNC_TOKEN: a fine-grained
+#   token with read-only Contents access to murrad23/muzz-squad.
+
+name: Sync squad
+
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: sync-squad
+  cancel-in-progress: true
+
+jobs:
+  sync:
+    # Never run in the template itself.
+    if: github.repository != 'murrad23/muzz-squad'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch the latest squad
+        id: fetch
+        env:
+          TOKEN: ${{ secrets.SQUAD_SYNC_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -n "${TOKEN:-}" ]; then
+            URL="https://x-access-token:${TOKEN}@github.com/murrad23/muzz-squad.git"
+          else
+            URL="https://github.com/murrad23/muzz-squad.git"
+          fi
+          git clone --depth 1 --quiet "$URL" /tmp/squad
+
+          OLD="$(cat .claude/squad/VERSION 2>/dev/null || echo none)"
+
+          # Squad-owned folders: mirror them, but keep any local-* files the app added.
+          for dir in .claude/agents .claude/skills .claude/commands .claude/squad; do
+            mkdir -p "$dir"
+            rsync -a --delete --exclude 'local-*' "/tmp/squad/$dir/" "$dir/"
+          done
+
+          # Squad-owned single files.
+          for f in .claude/settings.json .mcp.json docs/brief-template.md; do
+            mkdir -p "$(dirname "$f")"
+            cp "/tmp/squad/$f" "$f"
+          done
+
+          # Make sure CLAUDE.md imports the charter (older app repos may not).
+          if [ -f CLAUDE.md ] && ! grep -q '^@.claude/squad/CHARTER.md' CLAUDE.md; then
+            printf '@.claude/squad/CHARTER.md\n\n%s\n' "$(cat CLAUDE.md)" > CLAUDE.md
+          fi
+
+          NEW="$(cat .claude/squad/VERSION)"
+          echo "old=$OLD" >> "$GITHUB_OUTPUT"
+          echo "new=$NEW" >> "$GITHUB_OUTPUT"
+
+          {
+            echo "Squad files updated from [murrad23/muzz-squad](https://github.com/murrad23/muzz-squad): **v$OLD → v$NEW**."
+            echo
+            echo "See \`.claude/squad/CHANGELOG.md\` in this PR for what changed. App code, \`docs/\`, \`CLAUDE.md\` and any \`local-*\` files are untouched."
+            # This workflow can't update itself (GitHub blocks the default token
+            # from changing workflow files), so flag it if it's out of date.
+            if ! cmp -s /tmp/squad/.github/workflows/sync-squad.yml .github/workflows/sync-squad.yml; then
+              echo
+              echo "⚠️ The sync workflow itself has a newer version in muzz-squad. Copy \`.github/workflows/sync-squad.yml\` across by hand (GitHub doesn't let workflows update themselves)."
+            fi
+          } > /tmp/pr-body.md
+
+      - name: Open or update the pull request
+        uses: peter-evans/create-pull-request@v7
+        with:
+          branch: squad-sync
+          delete-branch: true
+          commit-message: "Sync squad ${{ steps.fetch.outputs.old }} → ${{ steps.fetch.outputs.new }}"
+          title: "Update squad to v${{ steps.fetch.outputs.new }}"
+          body-path: /tmp/pr-body.md
+          labels: squad-sync
