@@ -1,6 +1,6 @@
 # Muzz Squad: AI agent team template for Claude Code
 
-The single source of truth for Muzza's app-building squad: nine AI agents (researcher, product manager, architect, UX, backend, frontend, DevOps, QA and security reviewer) with Claude Code's main session as the orchestrator.
+The single source of truth for David Murray's app-building squad: nine AI agents (researcher, product manager, architect, UX, backend, frontend, DevOps, QA and security reviewer) with Claude Code's main session as the orchestrator.
 
 **Start every new app from this template, and change the squad only here.** App repos pick up changes through a weekly pull request.
 
